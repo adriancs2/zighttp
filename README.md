@@ -4,8 +4,6 @@
 
 ---
 
-## The "Aha!" Moment
-
 No heavy framework. No async runtime. No external packages. Just pure Zig and the standard library:
 
 ```zig
