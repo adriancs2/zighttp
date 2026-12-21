@@ -1,7 +1,5 @@
 # Proposed Web Application Architecture for zighttp
 
-[<- Back to README](../README.md)
-
 > **Status: proposed.** This is a suggested way to structure a server-rendered web application on `zighttp`, not a set of rules. `zighttp` itself does not require any of it. Take what fits your project, and change what does not.
 >
 > This architecture carries forward the proven patterns from Pageless Web Forms (`cshttp`) and `rusthttp` into idiomatic Zig 0.17.1.
@@ -10,22 +8,22 @@
 
 ## Contents
 
-1. [Overview and principles](#1-overview-and-principles)
-2. [Project structure](#2-project-structure)
-3. [Entry point and routing](#3-entry-point-and-routing)
-4. [Session and sign-in (`AppSession`)](#4-session-and-sign-in-appsession)
-5. [API and JSON conventions](#5-api-and-json-conventions)
-6. [Composing HTML in Zig](#6-composing-html-in-zig)
-7. [Page template and static assets](#7-page-template-and-static-assets)
-8. [JavaScript organisation](#8-javascript-organisation)
-9. [CSS organisation](#9-css-organisation)
-10. [Frontend to backend communication](#10-frontend-to-backend-communication)
-11. [Backend handlers and the HTTP-free core](#11-backend-handlers-and-the-http-free-core)
-12. [Security baseline](#12-security-baseline)
-13. [Caching headers](#13-caching-headers)
-14. [Background tasks](#14-background-tasks)
-15. [Request lifecycle](#15-request-lifecycle)
-16. [Zig conventions for handlers](#16-zig-conventions-for-handlers)
+1. Overview and principles
+2. Project structure
+3. Entry point and routing
+4. Session and sign-in (`AppSession`)
+5. API and JSON conventions
+6. Composing HTML in Zig
+7. Page template and static assets
+8. JavaScript organisation
+9. CSS organisation
+10. Frontend to backend communication
+11. Backend handlers and the HTTP-free core
+12. Security baseline
+13. Caching headers
+14. Background tasks
+15. Request lifecycle
+16. Zig conventions for handlers
 
 ---
 
@@ -39,7 +37,7 @@
 | **Two routes per feature** | A page route (`/books`) that renders HTML, and an API route (`/bookapi`) that handles actions |
 | **One handler per file** | `src/rh/book_page.zig`, `src/rh/book_api.zig` |
 | **Thin handlers, HTTP-free core** | Handlers read request values and write responses; data access and business rules live in `src/repo/` with zero `HttpContext` dependency |
-| **Short, synchronous handlers** | Any work predictably longer than ~5 to 10 seconds becomes a background job ([§14](#14-background-tasks)) |
+| **Short, synchronous handlers** | Any work predictably longer than ~5 to 10 seconds becomes a background job (§14) |
 | **Explicit memory & errors** | Handlers use `errdefer`/`defer` and return `!void`; no hidden allocations or exceptions |
 
 **Choose one access pattern per project.** `zighttp` supports explicit (`ctx: *zighttp.HttpContext`) and ambient (`Request.*` / `Response.*`) access. This guide uses the **explicit** pattern so every function signature clearly shows whether it touches HTTP state or allocator memory. The same architecture works with the ambient pattern; avoid mixing both arbitrarily in one codebase.
@@ -410,7 +408,7 @@ Handlers themselves are also testable in memory with `zighttp.HttpContext.fromRa
 
 * **Mutations by POST only** with `SameSite=Lax` session cookies (add a CSRF token for high-risk actions).
 * **Row ownership:** Always scope queries by owner (`WHERE id = ? AND user_id = ?`). Answer `404` when ownership fails so other users' IDs are not confirmed.
-* **Encode all output** ([§6](#6-composing-html-in-zig)); never interpolate raw user input.
+* **Encode all output** (§6); never interpolate raw user input.
 * **Uploads:**
   1. Store outside `wwwroot/` (e.g. `App_Data/uploads/`).
   2. Allow only known file extensions.
@@ -443,7 +441,7 @@ Work taking longer than ~5 to 10 seconds (heavy reports, PDF generation, cloud u
 2. **Fixed pool of background threads** reading from a bounded queue; answer `503 Service Unavailable` when the queue is full.
 3. **Two tiny endpoints:** `POST /report/start` queues the job and returns `202 Accepted` in microseconds; `GET /report/status?id=...` is polled every few seconds.
 
-Always copy request values into the job struct before queueing; never pass `*HttpContext` to a background thread. See [How zighttp handles connections, §9](connection-handling.md#9-the-fix-long-work-becomes-a-background-job).
+Always copy request values into the job struct before queueing; never pass `*HttpContext` to a background thread. See [How zighttp Handles Connections (§8)](https://github.com/adriancs2/zighttp/blob/main/docs/connection-handling.md#8-the-fix-long-work-becomes-a-background-job).
 
 ---
 
@@ -481,8 +479,8 @@ zighttp completes response (Content-Length or chunked) -> keep-alive (park) or c
 * **Always pair allocations with `defer` / `errdefer`:** Or create a per-request `std.heap.ArenaAllocator` inside your handler for temporary HTML strings (`defer arena.deinit()`) so complex page rendering is fast and leak-free.
 * **Never panic on untrusted input:** Use `std.fmt.parseInt(...) catch 0` or return a `400` JSON error instead of `catch unreachable`.
 * **Do not hold a `Mutex` across slow I/O:** Copy what you need under the lock, unlock immediately, then do network/disk work.
-* **Keep handlers short:** Throughput is `workers / handler time`; move long work to a dedicated background worker pool ([§14](#14-background-tasks)).
+* **Keep handlers short:** Throughput is `workers / handler time`; move long work to a dedicated background worker pool (§14).
 
 ---
 
-[<- Back to README](../README.md)
+Repository: https://github.com/adriancs2/zighttp
