@@ -422,10 +422,11 @@ Handlers themselves are also testable in memory with `zighttp.HttpContext.fromRa
 ## 13. Caching headers
 
 | Response | `Cache-Control` | Paired with |
-|---|---|---|
-| Public HTML pages | `no-cache` | `ETag` + `If-None-Match` -> `304 Not Modified` |
-| Static files (CSS, JS, images) | `no-cache` | `ETag` and `Last-Modified`, sent automatically by `zighttp.static_files` |
-| Signed-in pages, forms, APIs, 404s, redirects | `no-store` | (none) |
+| :--- | :--- | :--- |
+| Public-facing HTML pages | `no-cache` | `ETag` (hash of rendered HTML) -> `If-None-Match` answered with `304 Not Modified` |
+| Versioned static files (`.css`, `.js` with `?v=...`) and images | `public, max-age=31536000, immutable` | Versioned URLs via `StaticAsset` (`?v=timestamp`) |
+| Unversioned static files (e.g., `/favicon.ico`, direct images) | `public, no-cache` | Revalidates on change while allowing public caching |
+| Admin pages, APIs, dynamic forms, 404s, redirects | `no-store` | (none) |
 
 Decide `Cache-Control` in **one place** at the end of `route()`: public pages opt in by setting a flag in `ctx.items`; everything else defaults to `no-store`.
 
