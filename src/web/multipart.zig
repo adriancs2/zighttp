@@ -14,7 +14,7 @@ pub const PostedFile = struct {
     }
 
     /// Returns the last path segment of `file_name` with `/`, `\`, `:`, and control chars removed,
-    /// or `null` if empty. Caller owns the returned slice.
+    /// or `null` if empty or not valid UTF-8. Caller owns the returned slice.
     pub fn safeFileName(self: *const PostedFile, allocator: std.mem.Allocator) !?[]u8 {
         var last = self.file_name;
         if (std.mem.lastIndexOfAny(u8, last, "/\\")) |idx| {
@@ -28,7 +28,8 @@ pub const PostedFile = struct {
             }
         }
         const trimmed = std.mem.trim(u8, std.mem.trim(u8, out.items, " \t"), ".");
-        if (trimmed.len == 0) {
+        // A name that is not valid UTF-8 cannot be opened on Windows (std panics).
+        if (trimmed.len == 0 or !std.unicode.utf8ValidateSlice(trimmed)) {
             out.deinit(allocator);
             return null;
         }
@@ -39,6 +40,7 @@ pub const PostedFile = struct {
 
     /// Writes the uploaded file content to `path` (relative to cwd or absolute).
     pub fn saveAs(self: *const PostedFile, io: std.Io, path: []const u8) !void {
+        if (!std.unicode.utf8ValidateSlice(path)) return error.BadPathName;
         if (std.fs.path.isAbsolute(path)) {
             var f = try std.Io.Dir.createFileAbsolute(io, path, .{});
             defer f.close(io);

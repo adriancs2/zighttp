@@ -228,7 +228,8 @@ pub const HttpRequest = struct {
     }
 
     /// Maps `~/App_Data/x.db` or `/App_Data/x.db` under `content_root`.
-    /// Drops `..`, `.`, empty segments, and drive prefixes so the result stays inside.
+    /// Drops `..`, `.`, empty segments, drive prefixes and invalid UTF-8 so the result stays inside
+    /// and can be opened.
     /// It does not know which of your folders are private: serve public files from
     /// `static_root`, a folder that holds nothing else.
     /// Caller owns the returned path slice.
@@ -246,6 +247,8 @@ pub const HttpRequest = struct {
             // ".", ".." and, because Windows strips trailing dots and spaces, ".. " and the like.
             if (std.mem.trimEnd(u8, seg, ". ").len == 0) continue;
             if (std.mem.indexOfScalar(u8, seg, ':') != null) continue;
+            // On Windows, std panics when it is asked to open a path that is not valid UTF-8.
+            if (!std.unicode.utf8ValidateSlice(seg)) continue;
             try parts.append(allocator, seg);
         }
         return std.fs.path.join(allocator, parts.items);

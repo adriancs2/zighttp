@@ -160,6 +160,30 @@ test "mapPath stays inside content root" {
     }
 }
 
+test "paths and file names that are not valid UTF-8 are errors, not panics" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    const bad = "x\xe0\x80\xae.txt";
+    var raw = try HttpContext.fromRaw(a, io, "GET / HTTP/1.1\r\n\r\n");
+    defer raw.deinit();
+    try std.testing.expectError(error.FileNotFound, raw.ctx.response.transmitFile(bad));
+    try std.testing.expectError(error.FileNotFound, raw.ctx.response.transmitFileRange(bad, 0, 1));
+    try std.testing.expectError(error.FileNotFound, raw.ctx.response.transmitFile("src")); // a folder
+
+    const mapped = try raw.ctx.request.mapPath(a, "/js/" ++ bad);
+    defer a.free(mapped);
+    try std.testing.expect(std.unicode.utf8ValidateSlice(mapped));
+
+    const body = "--B\r\nContent-Disposition: form-data; name=\"f\"; filename=\"" ++ bad ++ "\"\r\n\r\nhi\r\n--B--\r\n";
+    const post = try std.fmt.allocPrint(a, "POST / HTTP/1.1\r\nContent-Type: multipart/form-data; boundary=B\r\nContent-Length: {d}\r\n\r\n{s}", .{ body.len, body });
+    defer a.free(post);
+    var req = try HttpRequest.parse(a, post);
+    defer req.deinit();
+    const file = req.files().get("f").?;
+    try std.testing.expectEqual(@as(?[]u8, null), try file.safeFileName(a));
+    try std.testing.expectError(error.BadPathName, file.saveAs(io, bad));
+}
+
 test "managed headers are sent once" {
     const a = std.testing.allocator;
     var raw = try HttpContext.fromRaw(a, std.testing.io, "GET / HTTP/1.1\r\n\r\n");

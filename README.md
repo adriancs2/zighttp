@@ -62,7 +62,7 @@ Run it, open `http://127.0.0.1:8080/`, and your native web server is live.
 In your project folder (one created with `zig init`, for example), add zighttp to `build.zig.zon`:
 
 ```sh
-zig fetch --save "git+https://github.com/adriancs2/zighttp#v0.1.1"
+zig fetch --save "git+https://github.com/adriancs2/zighttp#v0.1.2"
 ```
 
 Then make it importable in `build.zig`, after the line that creates `exe`:

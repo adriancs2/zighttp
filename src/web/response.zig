@@ -273,18 +273,22 @@ pub const HttpResponse = struct {
     }
 
     /// Sends a whole file (`Content-Length` framing) and completes the response.
+    /// Folders and paths that are not valid UTF-8 give `error.FileNotFound`.
     pub fn transmitFile(self: *HttpResponse, path: []const u8) !void {
+        if (!std.unicode.utf8ValidateSlice(path)) return error.FileNotFound;
         const file = if (std.fs.path.isAbsolute(path))
             try std.Io.Dir.openFileAbsolute(self.io, path, .{})
         else
             try std.Io.Dir.cwd().openFile(self.io, path, .{});
         defer file.close(self.io);
         const st = try file.stat(self.io);
+        if (st.kind != .file) return error.FileNotFound;
         try self.transmitOpenFileRange(file, 0, st.size);
     }
 
     /// Sends `length` bytes of `path` starting at `offset` and completes the response.
     pub fn transmitFileRange(self: *HttpResponse, path: []const u8, offset: u64, length: u64) !void {
+        if (!std.unicode.utf8ValidateSlice(path)) return error.FileNotFound;
         const file = if (std.fs.path.isAbsolute(path))
             try std.Io.Dir.openFileAbsolute(self.io, path, .{})
         else

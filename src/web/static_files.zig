@@ -49,6 +49,8 @@ pub fn safeJoin(allocator: std.mem.Allocator, root: []const u8, url_path: []cons
     const decoded = try url_encoding.urlPathDecode(allocator, url_path);
     defer allocator.free(decoded);
 
+    // On Windows, std panics when it is asked to open a path that is not valid UTF-8.
+    if (!std.unicode.utf8ValidateSlice(decoded)) return null;
     for (decoded) |b| {
         if (b == 0 or b == '\\' or b == ':') return null;
     }
@@ -72,6 +74,7 @@ pub fn safeJoin(allocator: std.mem.Allocator, root: []const u8, url_path: []cons
 
 /// Sends `file_path` with ETag, Last-Modified, 304, and single byte range support.
 pub fn serveFile(ctx: *HttpContext, file_path: []const u8) !void {
+    if (!std.unicode.utf8ValidateSlice(file_path)) return error.FileNotFound;
     const file = if (std.fs.path.isAbsolute(file_path))
         try std.Io.Dir.openFileAbsolute(ctx.io, file_path, .{})
     else
@@ -94,7 +97,8 @@ fn serveFileWithStat(ctx: *HttpContext, file_path: []const u8, st: std.Io.File.S
 
     const if_none_match = ctx.request.header("if-none-match");
     const if_modified_since = ctx.request.header("if-modified-since");
-    const range_hdr = ctx.request.header("range");
+    // If-Range with an outdated validator: the client's part belongs to another version, send everything.
+    const range_hdr = if (ifRangeMatches(ctx.request.header("if-range"), etag, last_modified)) ctx.request.header("range") else null;
 
     try ctx.response.setContentType(contentTypeFor(file_path));
     try ctx.response.setHeader("ETag", etag);
@@ -153,6 +157,11 @@ fn serveFileWithStat(ctx: *HttpContext, file_path: []const u8, st: std.Io.File.S
     }
 
     try ctx.response.transmitFile(file_path);
+}
+
+fn ifRangeMatches(if_range: ?[]const u8, etag: []const u8, last_modified: []const u8) bool {
+    const value = std.mem.trim(u8, if_range orelse return true, " \t");
+    return std.mem.eql(u8, value, etag) or std.mem.eql(u8, value, last_modified);
 }
 
 const RangeResult = union(enum) {
