@@ -53,7 +53,26 @@ fn renderNotFound() !void {
 }
 ```
 
-Run `zig build run-ambient_style`, open `http://127.0.0.1:8080/`, and your native web server is live.
+Run it, open `http://127.0.0.1:8080/`, and your native web server is live.
+
+---
+
+## Install
+
+In your project folder (one created with `zig init`, for example), add zighttp to `build.zig.zon`:
+
+```sh
+zig fetch --save "git+https://github.com/adriancs2/zighttp#v0.1.1"
+```
+
+Then make it importable in `build.zig`, after the line that creates `exe`:
+
+```zig
+const zighttp = b.dependency("zighttp", .{ .target = target, .optimize = optimize });
+exe.root_module.addImport("zighttp", zighttp.module("zighttp"));
+```
+
+Paste the example above into `src/main.zig` and run `zig build run`. To upgrade later, run `zig fetch --save` again with the newer tag.
 
 ---
 
