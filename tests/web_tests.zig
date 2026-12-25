@@ -149,6 +149,52 @@ test "mapPath stays inside content root" {
     const expected2 = try std.fs.path.join(a, &.{ ".", "etc", "passwd" });
     defer a.free(expected2);
     try std.testing.expectEqualStrings(expected2, p2);
+
+    // Drive letters and ".." (also with the trailing space Windows strips) are dropped, not followed.
+    const expected3 = try std.fs.path.join(a, &.{ ".", "js", "x.json" });
+    defer a.free(expected3);
+    for ([_][]const u8{ "/js/../x.json", "/js/D:/x.json", "/js\\..\\x.json", "/js/.. /x.json", "/js/.../x.json" }) |p| {
+        const mapped = try req.mapPath(a, p);
+        defer a.free(mapped);
+        try std.testing.expectEqualStrings(expected3, mapped);
+    }
+}
+
+test "managed headers are sent once" {
+    const a = std.testing.allocator;
+    var raw = try HttpContext.fromRaw(a, std.testing.io, "GET / HTTP/1.1\r\n\r\n");
+    defer raw.deinit();
+    try raw.ctx.response.setCacheControl("private");
+    try raw.ctx.response.setHeader("content-type", "application/json");
+    try raw.ctx.response.setHeader("Cache-Control", "no-store");
+    try raw.ctx.response.setHeader("Server", "mine");
+    try raw.ctx.response.write("{}");
+    try raw.ctx.response.complete();
+    const text = raw.sink.text();
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, text, "ontent-") - std.mem.count(u8, text, "ontent-Length"));
+    try std.testing.expect(std.mem.indexOf(u8, text, "Content-Type: application/json\r\n") != null);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, text, "Cache-Control: "));
+    try std.testing.expect(std.mem.indexOf(u8, text, "Cache-Control: no-store\r\n") != null);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, text, "Server: "));
+    try std.testing.expect(std.mem.indexOf(u8, text, "Server: mine\r\n") != null);
+}
+
+test "a file shorter than announced closes the connection" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    const path = ".zig-cache/zighttp-short.txt";
+    try std.Io.Dir.cwd().createDirPath(io, ".zig-cache");
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = "0123456789" });
+
+    var whole = try HttpContext.fromRaw(a, io, "GET / HTTP/1.1\r\n\r\n");
+    defer whole.deinit();
+    try whole.ctx.response.transmitFile(path);
+    try std.testing.expect(whole.ctx.response.keepAlive());
+
+    var short = try HttpContext.fromRaw(a, io, "GET / HTTP/1.1\r\n\r\n");
+    defer short.deinit();
+    try short.ctx.response.transmitFileRange(path, 0, 100);
+    try std.testing.expect(!short.ctx.response.keepAlive());
 }
 
 test "buffered response uses Content-Length" {

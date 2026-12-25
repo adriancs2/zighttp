@@ -29,6 +29,6 @@ pub const ServerOptions = struct {
     content_root: []const u8 = ".",
     /// Optional static file directory served before dynamic handlers.
     static_root: ?[]const u8 = null,
-    /// Optional log callback.
+    /// Optional log callback. Without one, handler errors are printed to stderr.
     log: ?*const fn ([]const u8) void = null,
 };

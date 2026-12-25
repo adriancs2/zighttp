@@ -471,3 +471,53 @@ test "static files: ETag, 304, Range 206/416, and path traversal guard" {
     defer r5.deinit();
     try std.testing.expectEqual(@as(u16, 404), r5.status);
 }
+
+fn mapUrlHandler(ctx: *HttpContext) anyerror!void {
+    // A handler that maps the URL itself must not reach a private folder either.
+    const p = ctx.request.path();
+    if (std.mem.startsWith(u8, p, "/js/")) {
+        const file = try ctx.request.mapPath(ctx.allocator, p);
+        defer ctx.allocator.free(file);
+        if (ctx.response.transmitFile(file)) |_| return else |_| {}
+    }
+    ctx.response.status_code = 404;
+}
+
+test "private files cannot be reached" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    const cwd = std.Io.Dir.cwd();
+    const root = ".zig-cache/zighttp-private-test";
+    inline for (.{ "/wwwroot/js", "/wwwroot/.git", "/wwwroot/.well-known", "/app_data" }) |d| try cwd.createDirPath(io, root ++ d);
+    inline for (.{ "/wwwroot/js/site.js", "/wwwroot/.well-known/token" }) |f| try cwd.writeFile(io, .{ .sub_path = root ++ f, .data = "ok" });
+    inline for (.{ "/app_data/config.json", "/wwwroot/.env", "/wwwroot/.git/config", "/wwwroot/js/.hidden.js" }) |f| {
+        try cwd.writeFile(io, .{ .sub_path = root ++ f, .data = "TOP SECRET" });
+    }
+
+    var opts = testOptions();
+    opts.content_root = root;
+    opts.static_root = root ++ "/wwwroot";
+    var srv = try HttpServer.bind(a, io, opts);
+    const h = try srv.start(mapUrlHandler);
+    defer h.stop();
+    const addr = h.localAddr();
+
+    inline for (.{ "/js/site.js", "/.well-known/token" }) |p| {
+        var r = try singleRequest(a, addr, "GET " ++ p ++ " HTTP/1.1\r\nHost: t\r\n\r\n");
+        defer r.deinit();
+        try std.testing.expectEqualStrings("ok", r.body);
+    }
+    inline for (.{
+        "/.env",                              "/.git/config",                      "/js/.hidden.js",
+        "/js/%2ehidden.js",                   "/%2egit/config",                    "/js/..%2fapp_data/config.json",
+        "/js/%2e%2e/app_data/config.json",    "/js/../app_data/config.json",       "/js/..%5capp_data/config.json",
+        "/js/%2e%2e%5capp_data/config.json",  "/js/..%20/app_data/config.json",    "/js/...%2fapp_data/config.json",
+        "/js/%2f..%2fapp_data/config.json",   "/js/..%2f..%2fapp_data/config.json", "/js/..%20/..%20/app_data/config.json",
+    }) |p| {
+        var r = try singleRequest(a, addr, "GET " ++ p ++ " HTTP/1.1\r\nHost: t\r\n\r\n");
+        defer r.deinit();
+        errdefer std.debug.print("path: {s}\n", .{p});
+        try std.testing.expectEqual(@as(u16, 404), r.status);
+        try std.testing.expect(std.mem.indexOf(u8, r.body, "SECRET") == null);
+    }
+}

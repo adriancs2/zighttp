@@ -7,10 +7,14 @@ const url_encoding = @import("url_encoding.zig");
 
 /// Serves the request path from `root` if it names an existing regular file.
 /// Returns `true` when a response was produced. Only GET and HEAD are considered.
+///
+/// Files and folders whose name starts with `.` (`.env`, `.git`) are not served, except `.well-known`.
+/// The Windows "hidden" attribute is not checked.
 pub fn tryServe(ctx: *HttpContext, root: []const u8) bool {
     if (!(ctx.request.isGet() or ctx.request.isHead())) return false;
     const joined = (safeJoin(ctx.allocator, root, ctx.request.rawPath()) catch return false) orelse return false;
     defer ctx.allocator.free(joined);
+    if (isHidden(joined[root.len..])) return false;
 
     const file = (if (std.fs.path.isAbsolute(joined))
         std.Io.Dir.openFileAbsolute(ctx.io, joined, .{})
@@ -31,7 +35,16 @@ pub fn tryServe(ctx: *HttpContext, root: []const u8) bool {
     return true;
 }
 
-/// Joins a URL path onto `root`, refusing anything that could escape (`..`, drive letters, backslashes, NUL).
+fn isHidden(rel: []const u8) bool {
+    var it = std.mem.tokenizeAny(u8, rel, "/\\");
+    while (it.next()) |seg| {
+        if (seg[0] == '.' and !std.mem.eql(u8, seg, ".well-known")) return true;
+    }
+    return false;
+}
+
+/// Joins a URL path onto `root`, refusing anything that could escape (`..`, drive letters, backslashes, NUL,
+/// and names ending with a dot or space, which Windows silently strips).
 pub fn safeJoin(allocator: std.mem.Allocator, root: []const u8, url_path: []const u8) !?[]u8 {
     const decoded = try url_encoding.urlPathDecode(allocator, url_path);
     defer allocator.free(decoded);
@@ -49,7 +62,7 @@ pub fn safeJoin(allocator: std.mem.Allocator, root: []const u8, url_path: []cons
 
     var it = std.mem.splitScalar(u8, rel, '/');
     while (it.next()) |seg| {
-        if (seg.len == 0 or std.mem.eql(u8, seg, ".") or std.mem.eql(u8, seg, "..")) {
+        if (seg.len == 0 or seg[seg.len - 1] == '.' or seg[seg.len - 1] == ' ') {
             return null;
         }
         try parts.append(allocator, seg);

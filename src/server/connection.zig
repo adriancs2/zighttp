@@ -348,7 +348,8 @@ pub fn serve(c: *Conn, shared: *Shared) Outcome {
                     ctx.request.rawUrl(),
                     @errorName(err),
                 }) catch "handler error";
-                shared.log(msg);
+                // Never lose an error silently: use stderr when the application set no log.
+                if (shared.options.log == null) std.debug.print("[zighttp] {s}\n", .{msg}) else shared.log(msg);
                 ctx.response.failWith500();
             };
         }

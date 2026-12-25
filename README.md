@@ -150,7 +150,7 @@ try ctx.response.write("step 2\n");
 ```
 
 ### 9. File Streaming (`transmitFile` & `static_files`)
-Stream files from disk in 64 KB chunks without loading the whole file into memory, or enable `options.static_root = "wwwroot"` for automatic `ETag`, `Last-Modified`, `304 Not Modified`, and `Range` (`206` / `416`) support:
+Stream files from disk in 64 KB chunks without loading the whole file into memory, or enable `options.static_root = "wwwroot"` for automatic `ETag`, `Last-Modified`, `304 Not Modified`, and `Range` (`206` / `416`) support. Files and folders whose name starts with `.` (`.env`, `.git`) are not served, except `.well-known`. Keep only public files in this folder:
 ```zig
 try ctx.response.setContentType("image/png");
 try ctx.response.transmitFile("wwwroot/images/logo.png");
@@ -162,7 +162,10 @@ Built-in RFC 7578 multipart parser for single or multiple file uploads:
 if (ctx.request.files().get("avatar")) |file| {
     if (try file.safeFileName(ctx.allocator)) |safe_name| {
         defer ctx.allocator.free(safe_name);
-        const dest = try ctx.request.mapPath(ctx.allocator, safe_name);
+        // A folder of its own (it must exist), so an upload can never overwrite the app's files.
+        const virtual = try std.fmt.allocPrint(ctx.allocator, "~/App_Data/uploads/{s}", .{safe_name});
+        defer ctx.allocator.free(virtual);
+        const dest = try ctx.request.mapPath(ctx.allocator, virtual);
         defer ctx.allocator.free(dest);
         try file.saveAs(ctx.io, dest);
     }

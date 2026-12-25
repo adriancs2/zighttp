@@ -151,16 +151,18 @@ pub const HttpResponse = struct {
 
     // ---- headers and cookies ----
 
+    /// Sets a header, replacing earlier values. `Content-Type` is the same as `setContentType`.
     pub fn setHeader(self: *HttpResponse, name: []const u8, value: []const u8) !void {
-        if (!self.headers_written) {
-            try self.headers.set(self.allocator, name, value);
-        }
+        if (self.headers_written) return;
+        if (std.ascii.eqlIgnoreCase(name, "content-type")) return self.setContentType(value);
+        try self.headers.set(self.allocator, name, value);
     }
 
+    /// Adds a header, keeping earlier values. `Content-Type` is the same as `setContentType`.
     pub fn appendHeader(self: *HttpResponse, name: []const u8, value: []const u8) !void {
-        if (!self.headers_written) {
-            try self.headers.add(self.allocator, name, value);
-        }
+        if (self.headers_written) return;
+        if (std.ascii.eqlIgnoreCase(name, "content-type")) return self.setContentType(value);
+        try self.headers.add(self.allocator, name, value);
     }
 
     pub fn removeHeader(self: *HttpResponse, name: []const u8) void {
@@ -300,6 +302,10 @@ pub const HttpResponse = struct {
             try self.sendHead(pre_len + length);
             const send_body = !self.opts.head_request and self.bodyAllowed();
             if (send_body) {
+                // The connection can only be reused once every announced byte was sent (the file may
+                // be shorter than expected, or reading it may fail).
+                const keep_alive = self.keep_alive_flag;
+                self.keep_alive_flag = false;
                 if (self.buffer.items.len > 0) {
                     try self.rawWrite(self.buffer.items);
                 }
@@ -313,6 +319,7 @@ pub const HttpResponse = struct {
                     pos += n;
                     rem -= n;
                 }
+                self.keep_alive_flag = keep_alive and rem == 0;
             }
             self.buffer.clearRetainingCapacity();
             self.completed = true;
@@ -383,8 +390,9 @@ pub const HttpResponse = struct {
         var h: wire.HttpHeaders = .empty;
         defer h.deinit(self.allocator);
 
+        // A header the application set itself wins over the built-in one.
         if (self.opts.server_header) |srv| {
-            try h.add(self.allocator, "Server", srv);
+            if (!self.headers.contains("Server")) try h.add(self.allocator, "Server", srv);
         }
         var date_buf: [29]u8 = undefined;
         const now_secs = std.Io.Clock.real.now(self.io).toSeconds();
@@ -403,7 +411,7 @@ pub const HttpResponse = struct {
             }
         }
         if (self.cache_control) |cc| {
-            try h.add(self.allocator, "Cache-Control", cc);
+            if (!self.headers.contains("Cache-Control")) try h.add(self.allocator, "Cache-Control", cc);
         }
         for (self.headers.items()) |hdr| {
             const managed = std.ascii.eqlIgnoreCase(hdr.name, "content-length") or
