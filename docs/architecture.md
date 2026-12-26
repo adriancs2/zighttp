@@ -71,9 +71,12 @@ src/
     repo/                    <-- HTTP-free core: data access and business rules
         books.zig
         login_sessions.zig
-wwwroot/                     <-- served as static files
-    css/  site.css, books.css, components/book-picker.css
-    js/   site.js,  books.js,  components/book-picker.js
+wwwroot/                     <-- single static root (served only for /assets/)
+    assets/                  <-- all public static folders live under /assets/
+        css/    site.css, books.css, components/book-picker.css
+        js/     site.js,  books.js,  components/book-picker.js
+        images/ favicon.ico, logo.png
+        acc/    (optional per-module subfolders: css/, js/, images/)
 App_Data/                    <-- databases, uploads: never under wwwroot
 ```
 
@@ -91,7 +94,7 @@ pub const Book = struct {
 
 ## 3. Entry point and routing
 
-`main.zig` starts the server and holds `route()`. Static files under `wwwroot/` are served by `zighttp` before `route()` runs, so the router only sees dynamic requests.
+`main.zig` starts the server and holds `route()`. Put **all** public static files (shared and per-module `css/`, `js/`, `images/`) inside one `/assets/` folder (`wwwroot/assets/`) and handle them with a **single `if` check** at the top of `route()`. Dynamic requests then skip filesystem lookups completely and go straight to the route branches.
 
 ```zig
 const std = @import("std");
@@ -104,17 +107,14 @@ pub fn main(init: std.process.Init) !void {
 
     var srv = try zighttp.HttpServer.bind(init.gpa, init.io, .{
         .bindings = &.{"127.0.0.1:8080"},
-        .static_root = "wwwroot",   // css, js, images served before route()
-        .server_header = null,      // omit Server fingerprint
+        .server_header = null, // omit Server fingerprint
         .log = zighttp.defaultLog,
     });
     try srv.run(route);
 }
 
-/// Single entry point: every dynamic request passes through here.
+/// Single entry point: every request passes through here.
 fn route(ctx: *zighttp.HttpContext) anyerror!void {
-    engine.session.restore(ctx); // ssid -> RAM, else lsid -> DB -> new ssid
-
     var lower_buf: [256]u8 = undefined;
     const raw_path = ctx.request.path();
     const trimmed = std.mem.trimRight(u8, raw_path, "/");
@@ -123,6 +123,23 @@ fn route(ctx: *zighttp.HttpContext) anyerror!void {
     else
         trimmed;
 
+    // 1. Single static file branch: all public folders live under /assets/
+    if (std.mem.startsWith(u8, path, "/assets/")) {
+        const has_version = ctx.request.queryString().get("v") != null;
+        try ctx.response.setCacheControl(if (has_version)
+            "public, max-age=31536000, immutable"
+        else
+            "public, no-cache");
+        if (!zighttp.static_files.tryServe(ctx, "wwwroot")) {
+            try rh.not_found_page.handle(ctx);
+        }
+        return;
+    }
+
+    // 2. Restore session for dynamic routes
+    engine.session.restore(ctx); // ssid -> RAM, else lsid -> DB -> new ssid
+
+    // 3. Application route dispatch
     if (path.len == 0 or std.mem.eql(u8, path, "/home")) {
         try rh.home_page.handle(ctx);
     } else if (std.mem.eql(u8, path, "/login")) {
@@ -131,6 +148,8 @@ fn route(ctx: *zighttp.HttpContext) anyerror!void {
         try rh.book_page.handle(ctx);
     } else if (std.mem.eql(u8, path, "/bookapi")) {
         try rh.book_api.handle(ctx);
+    } else if (std.mem.eql(u8, path, "/favicon.ico")) {
+        zighttp.static_files.serveFile(ctx, "wwwroot/assets/images/favicon.ico") catch try rh.not_found_page.handle(ctx);
     } else if (std.mem.startsWith(u8, path, "/book/")) {
         try rh.book_detail_page.handle(ctx, path[6..]);
     } else {
@@ -141,9 +160,10 @@ fn route(ctx: *zighttp.HttpContext) anyerror!void {
 }
 ```
 
+* **Why one `/assets/` folder and one `if` check?** Grouping `css/`, `js/`, `images/`, and module folders (`acc/js/`, `hostel/css/`, etc.) under `wwwroot/assets/` means every dynamic request does **1 prefix check** (and zero disk `stat` calls), keeps one clear security boundary, and maps to a single `location /assets/` rule in Nginx or a CDN.
 * **Normalise once:** Lowercase and trim the trailing slash so `/Books/` and `/books` match the same route.
 * **Parameters in the path for page URLs:** `/book/42` rather than `/book?id=42`.
-* **Before and after routing:** Put cross-cutting work (session restore before dispatch, `Cache-Control` after dispatch) directly in `route()`. No hidden middleware stack needed.
+* **Before and after routing:** Put cross-cutting work (static assets and session restore before dispatch, `Cache-Control` after dispatch) directly in `route()`. No hidden middleware stack needed.
 
 ---
 
@@ -296,9 +316,9 @@ pub const PageTemplate = struct {
         defer a.free(title);
         const desc = try zighttp.utility.htmlAttributeEncode(a, self.description);
         defer a.free(desc);
-        const site_css = try static_asset.css(ctx, "/css/site.css");
+        const site_css = try static_asset.css(ctx, "/assets/css/site.css");
         defer a.free(site_css);
-        const site_js = try static_asset.script(ctx, "/js/site.js");
+        const site_js = try static_asset.script(ctx, "/assets/js/site.js");
         defer a.free(site_js);
 
         return std.fmt.allocPrint(a,
@@ -334,20 +354,20 @@ Append `?v=<file mtime seconds>` to every CSS and JS tag using `std.Io.Dir.cwd()
 ## 8. JavaScript organisation
 
 1. **Data islands only inline:** Pass server values to JavaScript through a tiny `<script>` block serialised with `std.json.Stringify.valueAlloc`. Never hand-build JS string literals. No inline functions or logic.
-2. **Behaviour in external files:** Load `/js/site.js`, `/js/<page>.js`, and `/js/components/<name>.js` via `static_asset.script(..., defer)`.
+2. **Behaviour in external files:** Load `/assets/js/site.js`, `/assets/js/<page>.js`, and `/assets/js/components/<name>.js` via `static_asset.script(..., defer)`.
 3. **File scope:**
-   - `site.js`: app-wide helpers (`apiPost`, `apiPostText`); guard element lookups (`if (!el) return;`).
-   - `/js/<page>.js`: one page's behaviour.
-   - `/js/components/<name>.js`: reusable widgets scoped to a mount element with `destroy()`.
+   - `/assets/js/site.js`: app-wide helpers (`apiPost`, `apiPostText`); guard element lookups (`if (!el) return;`).
+   - `/assets/js/<page>.js`: one page's behaviour.
+   - `/assets/js/components/<name>.js`: reusable widgets scoped to a mount element with `destroy()`.
 4. **Print documents:** Routes intended for printing or headless PDF generation should be pure static HTML with no JavaScript.
 
 ---
 
 ## 9. CSS organisation
 
-1. **App-wide (`/css/site.css`):** Reset, layout, palette, navigation bar, footer.
-2. **Page-specific (`/css/<page>.css`):** Scoped under the page's body class (`.page-books .card { ... }`).
-3. **Component (`/css/components/<name>.css`):** Scoped by component prefix (`.bookpicker-item`).
+1. **App-wide (`/assets/css/site.css`):** Reset, layout, palette, navigation bar, footer.
+2. **Page-specific (`/assets/css/<page>.css`):** Scoped under the page's body class (`.page-books .card { ... }`).
+3. **Component (`/assets/css/components/<name>.css`):** Scoped by component prefix (`.bookpicker-item`).
 4. **Dynamic values:** Emit CSS custom properties in a small inline `<style>:root {{ --brand: #ea580c; }}</style>` block; keep rules in `.css` files.
 5. **Print documents:** Use a self-contained `<style>` block in `<head>` so printing never waits on external fetches.
 
@@ -454,10 +474,9 @@ HTTP request
   v
 zighttp server: parse (RFC 9112), limits, keep-alive (see connection-handling.md)
   |
-  +---> static file under wwwroot? --yes--> served directly (ETag / 304 / Range 206)
-  |
-  v
 route(ctx)                                              src/main.zig
+  |
+  +---> Static files (single check: /assets/ -> tryServe under wwwroot + ETag / 304 / Range 206)
   |
   +---> session.restore(ctx)           ssid -> RAM; else lsid -> DB -> new ssid
   |
